@@ -2,11 +2,21 @@ name: GitHub Trending Bot
 
 on:
   schedule:
-    # 每天北京时间 08:07 运行（UTC 00:07）
-    - cron: '7 0 * * *'
+    # 每天早晚各推送一次（北京时间 08:15 早报 / 20:15 晚报）
+    - cron: '15 0 * * *'
+    - cron: '15 12 * * *'
 
-  # 允许手动触发
+  # 支持在 GitHub 页面一键手动触发，并可一键选择免费模型
   workflow_dispatch:
+    inputs:
+      use_free_model:
+        description: '强制使用免费模型（true = 立即用免费模型，false = 优先 DeepSeek-V3，额度用完自动切免费）'
+        required: false
+        default: 'false'
+        type: choice
+        options:
+          - 'false'
+          - 'true'
 
 jobs:
   run-bot:
@@ -28,25 +38,31 @@ jobs:
 
       - name: 运行机器人
         env:
+          # GitHub 官方 Token（自动注入，用于稳定拉取 README 和搜索近 7 天新发布黑马）
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
           # 硅基流动 API 配置
           SILICONFLOW_API_KEY: ${{ secrets.SILICONFLOW_API_KEY }}
-          SILICONFLOW_MODEL: ${{ secrets.SILICONFLOW_MODEL || 'deepseek-ai/DeepSeek-V3' }}
+          SILICONFLOW_MODEL: ${{ vars.SILICONFLOW_MODEL || secrets.SILICONFLOW_MODEL || 'deepseek-ai/DeepSeek-V3' }}
+          SILICONFLOW_FREE_MODELS: ${{ vars.SILICONFLOW_FREE_MODELS || 'Qwen/Qwen2.5-7B-Instruct,Qwen/Qwen3-8B,THUDM/GLM-4-9B-0414' }}
+          USE_FREE_MODEL: ${{ github.event.inputs.use_free_model || vars.USE_FREE_MODEL || 'false' }}
           SILICONFLOW_TIMEOUT: ${{ secrets.SILICONFLOW_TIMEOUT || '60' }}
 
           # 飞书机器人配置
           FEISHU_WEBHOOK_URL: ${{ secrets.FEISHU_WEBHOOK_URL }}
           FEISHU_EXTRA_WEBHOOK_URLS: ${{ secrets.FEISHU_EXTRA_WEBHOOK_URLS }}
 
-          # GitHub Trending 配置
-          GITHUB_SINCE: ${{ secrets.GITHUB_SINCE || 'daily' }}
-          GITHUB_LANGUAGE: ${{ secrets.GITHUB_LANGUAGE || '' }}
+          # GitHub 榜单配置
+          GITHUB_SINCE: ${{ vars.GITHUB_SINCE || secrets.GITHUB_SINCE || 'daily' }}
+          GITHUB_LANGUAGE: ${{ vars.GITHUB_LANGUAGE || secrets.GITHUB_LANGUAGE || '' }}
+          TRENDING_LIMIT: ${{ vars.TRENDING_LIMIT || '8' }}
+          NEW_REPOS_LIMIT: ${{ vars.NEW_REPOS_LIMIT || '6' }}
+          NEW_REPOS_DAYS: ${{ vars.NEW_REPOS_DAYS || '7' }}
 
-          # 爬虫配置
+          # 爬虫与日志配置
           REQUEST_TIMEOUT: ${{ secrets.REQUEST_TIMEOUT || '30' }}
           MAX_RETRIES: ${{ secrets.MAX_RETRIES || '5' }}
           RETRY_DELAY: ${{ secrets.RETRY_DELAY || '5' }}
-
-          # 日志配置
           LOG_ENABLED: ${{ secrets.LOG_ENABLED || 'true' }}
           LOG_LEVEL: ${{ secrets.LOG_LEVEL || 'INFO' }}
         run: python github_trending_bot.py
