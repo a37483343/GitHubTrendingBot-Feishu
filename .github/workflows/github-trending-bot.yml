@@ -55,8 +55,8 @@ jobs:
           # GitHub 榜单配置
           GITHUB_SINCE: ${{ vars.GITHUB_SINCE || secrets.GITHUB_SINCE || 'daily' }}
           GITHUB_LANGUAGE: ${{ vars.GITHUB_LANGUAGE || secrets.GITHUB_LANGUAGE || '' }}
-          TRENDING_LIMIT: ${{ vars.TRENDING_LIMIT || '8' }}
-          NEW_REPOS_LIMIT: ${{ vars.NEW_REPOS_LIMIT || '6' }}
+          TRENDING_LIMIT: ${{ vars.TRENDING_LIMIT || '6' }}
+          NEW_REPOS_LIMIT: ${{ vars.NEW_REPOS_LIMIT || '5' }}
           NEW_REPOS_DAYS: ${{ vars.NEW_REPOS_DAYS || '7' }}
 
           # 爬虫与日志配置

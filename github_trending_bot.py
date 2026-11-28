@@ -55,8 +55,8 @@ GITHUB_TOKEN = os.getenv("GITHUB_TOKEN", "").strip()
 GITHUB_TRENDING_URL = "https://github.com/trending"
 GITHUB_SINCE = os.getenv("GITHUB_SINCE", "daily")
 GITHUB_LANGUAGE = os.getenv("GITHUB_LANGUAGE", "").strip()
-TRENDING_LIMIT = int(os.getenv("TRENDING_LIMIT", "8"))
-NEW_REPOS_LIMIT = int(os.getenv("NEW_REPOS_LIMIT", "6"))
+TRENDING_LIMIT = int(os.getenv("TRENDING_LIMIT", "6"))
+NEW_REPOS_LIMIT = int(os.getenv("NEW_REPOS_LIMIT", "5"))
 NEW_REPOS_DAYS = int(os.getenv("NEW_REPOS_DAYS", "7"))
 NEW_REPOS_MIN_STARS = int(os.getenv("NEW_REPOS_MIN_STARS", "30"))
 
@@ -698,18 +698,23 @@ class SiliconFlowSummarizer:
         if readme_content:
             prompt += f"README 核心内容：\n{readme_content[:2400]}\n\n"
 
-        prompt += """请按以下 JSON 格式返回，务必信息密度高、说人话、杜绝“值得关注”这类空话：
+        prompt += """请按以下 JSON 格式返回，务必说人话、信息密度高、禁止套话：
 {
-  "category": "4~6字的领域标签，如 AI Agent、开发效率、安全工具、端侧大模型、数据抓取",
-  "one_liner": "一句话看懂它是干嘛的（20~45字，直击核心定位）",
+  "category": "2~5字的精炼领域标签，如 AI代理、开发工具、安全红队、模型训练、性能优化",
+  "one_liner": "一句话看懂它是干什么的（18~42字，直接陈述核心功能，不要以‘该项目是’开头）",
   "highlights": [
-    "核心亮点1：具体功能、架构特色或解决的痛点（20~45字）",
-    "核心亮点2：与同类相比的优势、性能数据或独特卖点（20~45字）"
+    "具体功能或技术实现亮点（18~38字，禁止加‘亮点1：’等前缀）",
+    "与同类相比的优势、实测数据或关键特性（18~38字，禁止加‘亮点2：’等前缀）"
   ],
-  "audience": "适合谁用 / 典型场景（12~28字）"
+  "audience": "适合谁用（10~22字，简短精炼）"
 }
 只返回合法 JSON，不要输出 Markdown 代码块或任何额外文字。"""
         return prompt
+
+    def _clean_highlight(self, text):
+        text = escape_md(text)
+        text = re.sub(r"^(?:核心)?(?:亮点|卖点|特色|优势)\s*\d*\s*[：:、.．\-]\s*", "", text)
+        return text.strip()
 
     def _extract_json(self, text):
         start_idx = text.find("{")
@@ -740,11 +745,11 @@ class SiliconFlowSummarizer:
             raw_highlights = parsed.get("highlights")
             highlights = []
             if isinstance(raw_highlights, list):
-                highlights = [escape_md(h) for h in raw_highlights if escape_md(h)][:2]
+                highlights = [self._clean_highlight(h) for h in raw_highlights if self._clean_highlight(h)][:2]
             elif isinstance(parsed.get("highlight"), str) and parsed["highlight"].strip():
-                highlights = [escape_md(parsed["highlight"])]
+                highlights = [self._clean_highlight(parsed["highlight"])]
 
-            category = escape_md(parsed.get("category") or repo.get("language") or "开源项目")[:12]
+            category = escape_md(parsed.get("category") or repo.get("language") or "开源")[:8]
             audience = escape_md(parsed.get("audience") or "")
             if one_liner:
                 return {
@@ -771,14 +776,16 @@ class SiliconFlowSummarizer:
 
 
 # ==============================================================================
-# 美化模块 - 飞书高颜值双卡片构建器
+# 美化模块 - 飞书 Card JSON 2.0 极简杂志风双卡片构建器
 # ==============================================================================
 
 class AgentSkillsBeautifier:
-    """飞书交互卡片构建器（高信息密度 + 视觉层次排版）"""
+    """飞书 Card JSON 2.0 交互卡片构建器（清晰层级、克制配色、可折叠详情）"""
+
+    TAG_COLORS = ("blue", "turquoise", "indigo", "purple", "orange", "green")
 
     def build_cards(self, trending_repos, new_repos=None, overview=None, model_info=None):
-        """构建完整卡片列表：[今日飙升榜卡片, 近7天新发布黑马榜卡片(如有)]"""
+        """构建双卡片：[今日飙升榜, 近7天新发布黑马榜]"""
         now = beijing_now()
         meta = get_edition_meta(now)
         new_repos = new_repos or []
@@ -795,27 +802,33 @@ class AgentSkillsBeautifier:
     def beautify(self, repos):
         """兼容旧调用接口：返回精简 Markdown 文本"""
         date = beijing_now().strftime("%Y-%m-%d")
-        lines = [f"# 🚀 GitHub 热榜日报 - {date}", ""]
+        lines = [f"# GitHub 热榜日报 - {date}", ""]
         for i, repo in enumerate(repos, 1):
             ai = repo.get("ai_analysis", {})
             desc = ai.get("one_liner") or ai.get("chinese_description") or repo.get("description", "")
-            lines.append(f"{i}. **[{repo['name']}]({repo['url']})** · ⭐ {repo['formatted_stars']} (+{repo['formatted_today_stars']})")
+            lines.append(f"{i}. **[{repo['name']}]({repo['url']})** · {repo['formatted_stars']} ★ (+{repo['formatted_today_stars']})")
             if desc:
                 lines.append(desc)
             lines.append("")
         return "\n".join(lines)
 
+    def _tag_color(self, category):
+        """按类别稳定映射柔和胶囊色"""
+        idx = sum(ord(ch) for ch in (category or "")) % len(self.TAG_COLORS)
+        return self.TAG_COLORS[idx]
+
     def _build_trending_card(self, trending_repos, new_repos, overview, meta, now, model_info):
-        """卡片 1：🔥 GitHub 今日飙升榜"""
+        """卡片 1：GitHub 今日飙升榜（Card JSON 2.0）"""
         top_gainer = max(trending_repos, key=lambda r: r.get("today_stars", 0))
-        top_gainer_short = top_gainer["name"].split("/")[-1][:18]
+        top_gainer_short = top_gainer["name"].split("/")[-1][:16]
 
         elements = [
-            # 顶部 3 列 KPI 数据看板
+            # 顶部 3 列精简指标卡（浅灰底、主次分明、无杂乱 emoji）
             {
                 "tag": "column_set",
                 "flex_mode": "bisect",
                 "background_style": "grey",
+                "horizontal_spacing": "12px",
                 "columns": [
                     {
                         "tag": "column",
@@ -824,7 +837,7 @@ class AgentSkillsBeautifier:
                         "vertical_align": "center",
                         "elements": [{
                             "tag": "markdown",
-                            "content": f"🔥 **今日热榜**\n**{len(trending_repos)}** 个精选 · **{len(new_repos)}** 个新星",
+                            "content": f"<font color='grey'>本期精选</font>\n**{len(trending_repos)}** 热榜 · **{len(new_repos)}** 新星",
                         }],
                     },
                     {
@@ -834,7 +847,7 @@ class AgentSkillsBeautifier:
                         "vertical_align": "center",
                         "elements": [{
                             "tag": "markdown",
-                            "content": f"🚀 **今日涨星王**\n**+{top_gainer['formatted_today_stars']}** ({top_gainer_short})",
+                            "content": f"<font color='grey'>今日涨星王</font>\n<font color='orange'>**+{top_gainer['formatted_today_stars']}**</font>  <font color='grey'>{top_gainer_short}</font>",
                         }],
                     },
                     {
@@ -844,7 +857,7 @@ class AgentSkillsBeautifier:
                         "vertical_align": "center",
                         "elements": [{
                             "tag": "markdown",
-                            "content": f"🏷️ **本期热词**\n{overview.get('hot_keywords', '开源热点')}",
+                            "content": f"<font color='grey'>今日热词</font>\n**{overview.get('hot_keywords', '开源趋势')}**",
                         }],
                     },
                 ],
@@ -854,169 +867,241 @@ class AgentSkillsBeautifier:
         if overview.get("trend_summary"):
             elements.append({
                 "tag": "markdown",
-                "content": f"📌 **本期风向**：{overview['trend_summary']}",
+                "content": f"> <font color='grey'>本期风向｜</font>{overview['trend_summary']}",
             })
 
         elements.append({"tag": "hr"})
 
-        # 逐条项目卡片块
+        # 逐条项目区块
         for idx, repo in enumerate(trending_repos, 1):
-            elements.append({
-                "tag": "markdown",
-                "content": self._format_repo_block(repo, idx, is_new_section=False),
-            })
+            elements.extend(self._build_repo_elements(repo, idx, is_new_section=False))
             if idx < len(trending_repos):
                 elements.append({"tag": "hr"})
 
-        # 底部操作按钮
-        elements.append({
-            "tag": "action",
-            "actions": [
-                {
-                    "tag": "button",
-                    "text": {"tag": "plain_text", "content": "🔥 GitHub Trending 原榜"},
-                    "type": "primary",
-                    "url": "https://github.com/trending",
-                },
-                {
-                    "tag": "button",
-                    "text": {"tag": "plain_text", "content": "📈 Trendshift 实时飙升"},
-                    "type": "default",
-                    "url": "https://trendshift.io",
-                },
-            ],
-        })
+        # 底部双按钮并排
+        elements.append(self._build_button_row([
+            ("查看 GitHub Trending 原榜", "https://github.com/trending", "primary"),
+            ("打开 Trendshift 实时榜", "https://trendshift.io", "default"),
+        ]))
 
-        elements.append(self._build_footer_note(now, model_info))
+        elements.append(self._build_footer_markdown(now, model_info))
 
         return {
             "msg_type": "interactive",
             "card": {
+                "schema": "2.0",
                 "config": {"wide_screen_mode": True, "enable_forward": True},
                 "header": {
-                    "title": {"tag": "plain_text", "content": meta["trending_title"]},
-                    "subtitle": {"tag": "plain_text", "content": f"北京时间 {now.strftime('%Y-%m-%d %H:%M')} · 早晚 08:15 / 20:15 自动推送"},
+                    "title": {"tag": "plain_text", "content": f"GitHub 开源{meta['label']} · 今日飙升榜"},
+                    "subtitle": {"tag": "plain_text", "content": f"{now.strftime('%Y-%m-%d %H:%M')} · 早晚 08:15 / 20:15 自动推送"},
                     "template": meta["trending_color"],
+                    "text_tag_list": [{
+                        "tag": "text_tag",
+                        "text": {"tag": "plain_text", "content": f"Top {len(trending_repos)}"},
+                        "color": "blue",
+                    }],
                 },
-                "elements": elements,
+                "body": {
+                    "padding": "14px 16px 14px 16px",
+                    "vertical_spacing": "10px",
+                    "elements": elements,
+                },
             },
         }
 
     def _build_new_repos_card(self, new_repos, meta, now, model_info):
-        """卡片 2：🆕 近 7 天新发布潜力黑马榜"""
+        """卡片 2：近 7 天新发布潜力黑马榜（Card JSON 2.0）"""
         since_date = (now - timedelta(days=NEW_REPOS_DAYS)).strftime("%Y-%m-%d")
-        search_url = f"https://github.com/search?q=created%3A%3E%3D{since_date}+stars%3A%3E%3D{NEW_REPOS_MIN_STARS}&type=repositories&s=stars&o=desc"
+        search_url = (
+            f"https://github.com/search?q=created%3A%3E%3D{since_date}"
+            f"+stars%3A%3E%3D{NEW_REPOS_MIN_STARS}&type=repositories&s=stars&o=desc"
+        )
 
         elements = [
             {
                 "tag": "markdown",
                 "content": (
-                    f"🎯 **筛选标准**：近 **{NEW_REPOS_DAYS} 天**内全新创建（≥ {since_date}）、"
-                    f"已排除与上榜重复的仓库，按 **Star 涨势** 精选 Top {len(new_repos)} 早期黑马。"
+                    f"<font color='grey'>筛选范围：近 {NEW_REPOS_DAYS} 天（{since_date} 至今）全新创建、"
+                    f"已排除与主榜重复的仓库，按 Star 涨势精选 Top {len(new_repos)}。</font>"
                 ),
             },
             {"tag": "hr"},
         ]
 
         for idx, repo in enumerate(new_repos, 1):
-            elements.append({
-                "tag": "markdown",
-                "content": self._format_repo_block(repo, idx, is_new_section=True),
-            })
+            elements.extend(self._build_repo_elements(repo, idx, is_new_section=True))
             if idx < len(new_repos):
                 elements.append({"tag": "hr"})
 
-        elements.append({
-            "tag": "action",
-            "actions": [
-                {
-                    "tag": "button",
-                    "text": {"tag": "plain_text", "content": f"🆕 查看全部近 {NEW_REPOS_DAYS} 天新星仓库"},
-                    "type": "primary",
-                    "url": search_url,
-                },
-                {
-                    "tag": "button",
-                    "text": {"tag": "plain_text", "content": "⚡ Show HN 极客首发"},
-                    "type": "default",
-                    "url": "https://news.ycombinator.com/show",
-                },
-            ],
-        })
+        elements.append(self._build_button_row([
+            (f"探索更多近 {NEW_REPOS_DAYS} 天新仓库", search_url, "primary"),
+            ("Show HN 极客首发", "https://news.ycombinator.com/show", "default"),
+        ]))
 
-        elements.append(self._build_footer_note(now, model_info))
+        elements.append(self._build_footer_markdown(now, model_info))
 
         return {
             "msg_type": "interactive",
             "card": {
+                "schema": "2.0",
                 "config": {"wide_screen_mode": True, "enable_forward": True},
                 "header": {
-                    "title": {"tag": "plain_text", "content": meta["new_title"]},
-                    "subtitle": {"tag": "plain_text", "content": "抢先发现尚未冲上主榜的早期潜力开源项目"},
+                    "title": {"tag": "plain_text", "content": f"GitHub 开源{meta['label']} · 近 {NEW_REPOS_DAYS} 天新发布"},
+                    "subtitle": {"tag": "plain_text", "content": "抢先捕捉刚刚发布、涨星最猛的早期新项目"},
                     "template": meta["new_color"],
+                    "text_tag_list": [{
+                        "tag": "text_tag",
+                        "text": {"tag": "plain_text", "content": "新星雷达"},
+                        "color": "turquoise",
+                    }],
                 },
-                "elements": elements,
+                "body": {
+                    "padding": "14px 16px 14px 16px",
+                    "vertical_spacing": "10px",
+                    "elements": elements,
+                },
             },
         }
 
-    def _format_repo_block(self, repo, index, is_new_section=False):
-        """将单个仓库格式化为紧凑、高信息密度的飞书 Markdown 区块"""
+    def _build_repo_elements(self, repo, index, is_new_section=False):
+        """构建单个项目的极简杂志风组件块：左右双列标题行 + 一句话摘要 + 灰字元信息 + 折叠亮点面板"""
         ai = repo.get("ai_analysis") or {}
-        category = ai.get("category") or repo.get("language") or "开源"
-        one_liner = ai.get("one_liner") or ai.get("chinese_description") or repo.get("description") or "暂无描述"
+        category = escape_md(ai.get("category") or repo.get("language") or "开源").replace("<", "").replace(">", "")
+        one_liner = ai.get("one_liner") or ai.get("chinese_description") or repo.get("description") or "暂无简介"
         highlights = ai.get("highlights") or []
         audience = ai.get("audience") or ""
 
         lang = repo.get("language") or "Other"
-        lang_emoji = get_language_emoji(lang)
         star_history_url = f"https://www.star-history.com/#{repo['name']}&Date"
 
-        # 标题行：奖牌 + 仓库直达链接 + 领域标签
-        lines = [f"{rank_badge(index)} **[{repo['name']}]({repo['url']})**  `{category}`"]
+        rank_str = f"{index:02d}"
+        rank_color = "orange" if index <= 3 else "grey"
+        tag_color = self._tag_color(category)
 
-        # 紧凑单行指标栏
-        metrics = [f"⭐ **{repo['formatted_stars']}**"]
+        # 右侧核心数据（右对齐，高亮涨星）
         if is_new_section:
-            metrics.append(f"🚀 日均 **+{repo['formatted_today_stars']}**")
-            if repo.get("created_label"):
-                metrics.append(f"📅 {repo['created_label']}")
+            right_stats = f"**{repo['formatted_stars']}** ★  <font color='green'>**+{repo['formatted_today_stars']}/日**</font>"
+        elif repo.get("today_stars", 0) > 0:
+            right_stats = f"**{repo['formatted_stars']}** ★  <font color='green'>**+{repo['formatted_today_stars']}**</font>"
         else:
-            if repo.get("today_stars", 0) > 0:
-                metrics.append(f"📈 **+{repo['formatted_today_stars']} 今日**")
-            if repo.get("created_label"):
-                metrics.append(f"📅 {repo['created_label']}")
+            right_stats = f"**{repo['formatted_stars']}** ★"
 
-        metrics.append(f"{lang_emoji} {lang}")
+        # 灰色次要元信息（清爽无杂乱图标）
+        meta_parts = [lang]
+        if repo.get("created_label"):
+            meta_parts.append(repo["created_label"])
         if repo.get("forks", 0) > 0:
-            metrics.append(f"🍴 {repo.get('formatted_forks', format_stars(repo['forks']))}")
-        metrics.append(f"[趋势图]({star_history_url})")
-        lines.append(" · ".join(metrics))
+            meta_parts.append(f"Fork {repo.get('formatted_forks', format_stars(repo['forks']))}")
+        meta_line = f"<font color='grey'>{' · '.join(meta_parts)} · </font>[Star 曲线]({star_history_url})"
 
-        # AI 深度解读区
-        lines.append(f"💡 **定位**：{one_liner}")
+        block_elements = [
+            # 第一行：左侧 排名 + 项目名 + 彩色胶囊标签；右侧 Star + 涨星
+            {
+                "tag": "column_set",
+                "flex_mode": "none",
+                "background_style": "default",
+                "horizontal_spacing": "8px",
+                "columns": [
+                    {
+                        "tag": "column",
+                        "width": "weighted",
+                        "weight": 7,
+                        "vertical_align": "center",
+                        "elements": [{
+                            "tag": "markdown",
+                            "content": f"<font color='{rank_color}'>**{rank_str}**</font>  **[{repo['name']}]({repo['url']})**  <text_tag color='{tag_color}'>{category}</text_tag>",
+                        }],
+                    },
+                    {
+                        "tag": "column",
+                        "width": "weighted",
+                        "weight": 3,
+                        "vertical_align": "center",
+                        "horizontal_align": "right",
+                        "elements": [{
+                            "tag": "markdown",
+                            "text_align": "right",
+                            "content": right_stats,
+                        }],
+                    },
+                ],
+            },
+            # 第二行：核心一句话摘要 + 灰色元信息（视觉主次清晰）
+            {
+                "tag": "markdown",
+                "content": f"{one_liner}\n{meta_line}",
+            },
+        ]
+
+        # 第三行：可折叠亮点详情面板（默认收起，保持主视图极其清爽；感兴趣一键展开）
+        detail_lines = []
         for hl in highlights[:2]:
-            lines.append(f"• {hl}")
+            detail_lines.append(f"• {hl}")
         if audience:
-            lines.append(f"🎯 **适合**：{audience}")
+            detail_lines.append(f"<font color='grey'>适用人群：{audience}</font>")
 
-        return "\n".join(lines)
+        if detail_lines:
+            block_elements.append({
+                "tag": "collapsible_panel",
+                "expanded": False,
+                "background_color": "grey",
+                "border": {"color": "grey", "corner_radius": "6px"},
+                "padding": "6px 10px 8px 10px",
+                "vertical_spacing": "4px",
+                "header": {
+                    "title": {
+                        "tag": "markdown",
+                        "content": "<font color='grey'>展开核心亮点与适用场景</font>",
+                    },
+                    "padding": "2px 4px 2px 4px",
+                },
+                "elements": [{
+                    "tag": "markdown",
+                    "content": "\n".join(detail_lines),
+                }],
+            })
 
-    def _build_footer_note(self, now, model_info):
-        """底部注脚：展示当前模型、免费模型兜底状态与更新时间"""
+        return block_elements
+
+    def _build_button_row(self, buttons):
+        """构建并排的 JSON 2.0 跳转按钮行"""
+        columns = []
+        for label, url, btn_type in buttons:
+            columns.append({
+                "tag": "column",
+                "width": "weighted",
+                "weight": 1,
+                "elements": [{
+                    "tag": "button",
+                    "text": {"tag": "plain_text", "content": label},
+                    "type": btn_type,
+                    "width": "fill",
+                    "behaviors": [{
+                        "type": "open_url",
+                        "default_url": url,
+                    }],
+                }],
+            })
+        return {
+            "tag": "column_set",
+            "flex_mode": "bisect",
+            "horizontal_spacing": "10px",
+            "columns": columns,
+        }
+
+    def _build_footer_markdown(self, now, model_info):
+        """极简灰字底栏"""
         active_model = model_info.get("active_model", SILICONFLOW_MODEL)
         if model_info.get("fallback_triggered"):
-            model_text = f"⚡ 已自动切换免费模型：{active_model}"
+            model_text = f"已自动切换免费模型：{active_model}"
         elif model_info.get("use_free_model"):
-            model_text = f"🆓 免费模型模式：{active_model}"
+            model_text = f"免费模型模式：{active_model}"
         else:
-            model_text = f"🤖 AI 模型：{active_model}（额度耗尽将自动切免费模型）"
+            model_text = f"AI：{active_model}（额度耗尽自动切免费）"
 
         return {
-            "tag": "note",
-            "elements": [{
-                "tag": "plain_text",
-                "content": f"{model_text}  |  更新于 {now.strftime('%Y-%m-%d %H:%M')} (北京时间)",
-            }],
+            "tag": "markdown",
+            "content": f"<font color='grey'>{model_text} · 更新于 {now.strftime('%H:%M')}</font>",
         }
 
 
@@ -1099,7 +1184,8 @@ class FeishuNotifier:
                 log(f"飞书目标 {index} 发送成功")
                 return True
 
-            log(f"飞书目标 {index} 发送失败：业务状态未成功", "ERROR")
+            err_code = result.get("code", result.get("StatusCode", "unknown")) if isinstance(result, dict) else "invalid"
+            log(f"飞书目标 {index} 发送失败：业务错误码={err_code}", "ERROR")
             return False
         except Exception:
             log(f"飞书目标 {index} 发送失败：请求或响应异常", "ERROR")
